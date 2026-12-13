@@ -352,6 +352,12 @@
       color: #111;
     }
 
+    .go-btn.active-mode {
+      background-color: var(--accent-mint);
+      color: #111;
+      border-color: var(--accent-mint);
+    }
+
     .official-badge {
       display: inline-flex;
       align-items: center;
@@ -747,6 +753,32 @@
       padding-bottom: 8px;
       font-size: 22px;
       border-bottom: 2px solid var(--border-subtle);
+    }
+
+    .settings-field-label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--accent-mint-bright);
+      margin-bottom: 6px;
+    }
+
+    .settings-text-input {
+      width: 100%;
+      max-width: 480px;
+      background-color: #151719;
+      color: #fff;
+      border: 1px solid var(--bg-pill);
+      border-radius: 8px;
+      padding: 9px 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+      margin-bottom: 12px;
+      outline: none;
+    }
+
+    .settings-text-input:focus {
+      border-color: var(--accent-mint);
     }
 
     .action-btn {
@@ -1270,7 +1302,7 @@
     </div>
     <div id="aiMessages" class="ai-messages"></div>
     <form id="aiForm" class="ai-input-row">
-      <input id="aiInput" class="ai-input" type="text" placeholder="Ask about embeds, framing, or shortcuts..." autocomplete="off" />
+      <input id="aiInput" class="ai-input" type="text" placeholder="Ask about GUST proxy, embeds, or shortcuts..." autocomplete="off" />
       <button type="submit" class="ai-send-btn" title="Send">
         <span class="material-symbols-rounded" style="font-size:18px;">send</span>
       </button>
@@ -1311,9 +1343,9 @@
 
   <script>
     /**
-     * Helios Browser Portal - Self-Contained Client Application
+     * Helios Browser Portal + GUST Proxy Bridge
      */
-    const APP_VERSION = "v1.9.0";
+    const APP_VERSION = "v1.9.0 + GUST";
     const QUICK_LAUNCH_ITEMS = [
       { title: "YouTube Embed", url: "https://www.youtube.com/embed/jfKfPfyJRdk?rel=0", icon: "fa-brands fa-youtube" },
       { title: "Wikipedia", url: "https://en.m.wikipedia.org/wiki/Main_Page", icon: "fa-brands fa-wikipedia-w" },
@@ -1346,6 +1378,8 @@
       activeTabId: null,
       selectedEngine: "Google",
       theme: "dark",
+      gustPath: "./gust.html",
+      defaultToGust: false,
       logs: [],
       sessionId: "",
       settingsSection: "history"
@@ -1423,12 +1457,35 @@
     function applyTheme(themeName) {
       state.theme = themeName === "ember" ? "ember" : "dark";
       document.body.classList.toggle("theme-ember", state.theme === "ember");
-      try {
-        localStorage.setItem("helios_portal_theme", state.theme);
-      } catch (_) {}
+      savePreferences();
       document.querySelectorAll(".theme-card").forEach(card => {
         card.classList.toggle("selected", card.dataset.theme === state.theme);
       });
+    }
+
+    function savePreferences() {
+      try {
+        localStorage.setItem("helios_portal_prefs", JSON.stringify({
+          theme: state.theme,
+          gustPath: state.gustPath,
+          defaultToGust: state.defaultToGust
+        }));
+      } catch (_) {}
+    }
+
+    function loadPreferences() {
+      try {
+        const raw = localStorage.getItem("helios_portal_prefs");
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed.theme) state.theme = parsed.theme === "ember" ? "ember" : "dark";
+          if (typeof parsed.gustPath === "string" && parsed.gustPath.trim()) {
+            state.gustPath = parsed.gustPath.trim();
+          }
+          state.defaultToGust = Boolean(parsed.defaultToGust);
+        }
+      } catch (_) {}
+      document.body.classList.toggle("theme-ember", state.theme === "ember");
     }
 
     /**
@@ -1446,7 +1503,6 @@
         const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
         const pathname = parsed.pathname;
 
-        // YouTube
         if (host === "youtube.com" || host === "m.youtube.com" || host === "youtu.be") {
           if (pathname.startsWith("/embed/")) {
             return { url: candidate, converted: false, platform: "YouTube" };
@@ -1470,7 +1526,6 @@
           }
         }
 
-        // TikTok
         if (host === "tiktok.com" || host === "m.tiktok.com") {
           if (pathname.startsWith("/embed/")) {
             return { url: candidate, converted: false, platform: "TikTok" };
@@ -1485,7 +1540,6 @@
           }
         }
 
-        // Instagram
         if (host === "instagram.com") {
           if (/\/embed\/?$/.test(pathname)) {
             return { url: candidate, converted: false, platform: "Instagram" };
@@ -1500,7 +1554,6 @@
           }
         }
 
-        // Vimeo
         if (host === "vimeo.com") {
           const vMatch = pathname.match(/^\/(\d+)/);
           if (vMatch && vMatch[1]) {
@@ -1516,6 +1569,12 @@
       } catch (_) {
         return { url: candidate, converted: false, platform: "" };
       }
+    }
+
+    function buildGustFrameSrc(targetUrl) {
+      const base = state.gustPath || "./gust.html";
+      const sep = base.includes("?") ? "&" : "?";
+      return `${base}${sep}url=${encodeURIComponent(targetUrl)}&target=${encodeURIComponent(targetUrl)}`;
     }
 
     function looksLikeUrl(input) {
@@ -1550,6 +1609,7 @@
         id,
         title: "New Tab",
         url: initialUrl,
+        useGust: state.defaultToGust,
         history: [initialUrl],
         historyIndex: 0,
         loading: false,
@@ -1639,7 +1699,8 @@
         t.paneEl.classList.toggle("active", isCurrent);
       });
 
-      if (!tab.paneEl.dataset.renderedUrl || tab.paneEl.dataset.renderedUrl !== tab.url) {
+      const renderKey = `${tab.url}|gust=${tab.useGust ? 1 : 0}|src=${state.gustPath}`;
+      if (tab.paneEl.dataset.renderKey !== renderKey) {
         renderTabContent(tab, tab.url);
       }
 
@@ -1660,7 +1721,7 @@
       if (tab.id === state.activeTabId) {
         syncToolbarWithActiveTab();
       }
-      logEvent(`Navigated to ${targetUrl}`);
+      logEvent(`Navigated to ${targetUrl} (GUST: ${tab.useGust ? "on" : "off"})`);
     }
 
     function setTabLoading(tab, isLoading) {
@@ -1669,7 +1730,7 @@
     }
 
     function renderTabContent(tab, url) {
-      tab.paneEl.dataset.renderedUrl = url;
+      tab.paneEl.dataset.renderKey = `${url}|gust=${tab.useGust ? 1 : 0}|src=${state.gustPath}`;
       setTabLoading(tab, false);
 
       if (url === "helios://start") {
@@ -1700,7 +1761,7 @@
       const engineObj = SEARCH_ENGINES[state.selectedEngine] || SEARCH_ENGINES.Google;
       tab.paneEl.innerHTML = `
         <div class="start-page">
-          <div class="creator-chip">Made with Helios Portal</div>
+          <div class="creator-chip">Helios + GUST Portal</div>
           <button class="github-chip" title="Open Social Embed Converter" onclick="openEmbedModal()">
             <i class="fa-solid fa-bolt"></i>
           </button>
@@ -1776,6 +1837,7 @@
           <aside class="settings-sidebar">
             <h2>Helios Settings</h2>
             <button class="settings-nav-btn ${state.settingsSection === "history" ? "active" : ""}" data-sec="history">History</button>
+            <button class="settings-nav-btn ${state.settingsSection === "proxy" ? "active" : ""}" data-sec="proxy">GUST Proxy</button>
             <button class="settings-nav-btn ${state.settingsSection === "cloaking" ? "active" : ""}" data-sec="cloaking">Cloaking</button>
             <button class="settings-nav-btn ${state.settingsSection === "appearance" ? "active" : ""}" data-sec="appearance">Appearance</button>
             <button class="settings-nav-btn ${state.settingsSection === "logs" ? "active" : ""}" data-sec="logs">Browser Logs</button>
@@ -1788,6 +1850,20 @@
               <button id="clearCurrentHistoryBtn" class="action-btn">Clear Active Tab History</button>
               <button id="clearStorageBtn" class="action-btn secondary">Clear Saved Preferences</button>
               <div id="historyStatusMsg" style="margin-top:10px;color:var(--accent-mint-bright);font-size:13px;"></div>
+            </div>
+
+            <div class="settings-section ${state.settingsSection === "proxy" ? "active" : ""}" data-panel="proxy">
+              <h3>GUST Proxy Configuration</h3>
+              <p style="color:var(--text-muted);font-size:14px;">Place GUST's HTML file at <code>./gust.html</code> alongside <code>index.html</code> (or enter a custom GUST path/URL) to route external pages through GUST.</p>
+              <label class="settings-field-label" for="gustPathInput">GUST File Path or URL</label>
+              <input id="gustPathInput" class="settings-text-input" type="text" value="${escapeHtml(state.gustPath)}" />
+              <div>
+                <button id="saveGustConfigBtn" class="action-btn">Save GUST Path</button>
+                <button id="toggleDefaultGustBtn" class="action-btn secondary">
+                  Default GUST Mode: ${state.defaultToGust ? "ON" : "OFF"}
+                </button>
+              </div>
+              <div id="gustStatusMsg" style="margin-top:10px;color:var(--accent-mint-bright);font-size:13px;"></div>
             </div>
 
             <div class="settings-section ${state.settingsSection === "cloaking" ? "active" : ""}" data-panel="cloaking">
@@ -1854,11 +1930,31 @@
 
       tab.paneEl.querySelector("#clearStorageBtn")?.addEventListener("click", () => {
         try {
+          localStorage.removeItem("helios_portal_prefs");
           localStorage.removeItem("helios_portal_theme");
         } catch (_) {}
+        state.gustPath = "./gust.html";
+        state.defaultToGust = false;
         applyTheme("dark");
         renderSettingsPage(tab);
         showToast("Cleared saved preferences");
+      });
+
+      tab.paneEl.querySelector("#saveGustConfigBtn")?.addEventListener("click", () => {
+        const val = tab.paneEl.querySelector("#gustPathInput")?.value.trim();
+        state.gustPath = val || "./gust.html";
+        savePreferences();
+        const statusEl = tab.paneEl.querySelector("#gustStatusMsg");
+        if (statusEl) statusEl.textContent = `Saved GUST path: ${state.gustPath}`;
+        showToast("GUST path saved");
+        logEvent(`Updated GUST path to ${state.gustPath}`);
+      });
+
+      tab.paneEl.querySelector("#toggleDefaultGustBtn")?.addEventListener("click", () => {
+        state.defaultToGust = !state.defaultToGust;
+        savePreferences();
+        renderSettingsPage(tab);
+        showToast(`Default GUST mode: ${state.defaultToGust ? "ON" : "OFF"}`);
       });
 
       tab.paneEl.querySelector("#cloakAboutBlankBtn")?.addEventListener("click", () => {
@@ -1906,7 +2002,7 @@
           if (statusEl) statusEl.textContent = "Opened Helios portal inside an about:blank window.";
         }
         logEvent(`Launched cloaked ${mode} window`);
-      } catch (err) {
+      } catch (_) {
         if (statusEl) statusEl.textContent = "Unable to open cloaked window in this environment.";
         showToast("Cloaking unavailable here");
       }
@@ -1915,7 +2011,7 @@
     function renderInternalUrlsPage(tab) {
       const entries = [
         { url: "helios://start", desc: "Helios start page with search bar and quick tiles" },
-        { url: "helios://settings", desc: "Appearance, tab cloaking, history, and browser logs" },
+        { url: "helios://settings", desc: "Appearance, GUST proxy path, tab cloaking, history, and logs" },
         { url: "helios://urls", desc: "Directory of built-in Helios internal pages" }
       ];
 
@@ -1943,19 +2039,24 @@
     }
 
     /**
-     * Renders an external URL inside an iframe with automatic social embed detection
-     * and a clean fallback panel if framing or CORS blocks embedding.
+     * Renders an external URL either via GUST Proxy or directly in an iframe,
+     * with automatic social embed detection and a fallback panel.
      */
     function renderExternalFrameView(tab, url) {
       const embedInfo = convertSocialToEmbed(url);
       const effectiveUrl = embedInfo.converted ? embedInfo.url : url;
+      const frameSrc = tab.useGust ? buildGustFrameSrc(effectiveUrl) : effectiveUrl;
 
       let hostnameLabel = effectiveUrl;
       try {
         hostnameLabel = new URL(effectiveUrl).hostname;
       } catch (_) {}
 
-      tab.title = embedInfo.converted ? `${embedInfo.platform} Embed` : hostnameLabel;
+      const modeLabel = tab.useGust
+        ? `GUST Proxy (${hostnameLabel})`
+        : (embedInfo.converted ? `${embedInfo.platform} Embed` : hostnameLabel);
+
+      tab.title = modeLabel;
       tab.tabEl.querySelector(".tab-title").textContent = tab.title;
       setTabLoading(tab, true);
 
@@ -1964,12 +2065,15 @@
           <div class="frame-status-bar">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <span class="frame-status-pill">
-                <i class="fa-solid ${embedInfo.converted ? "fa-bolt" : "fa-window-maximize"}"></i>
-                ${embedInfo.converted ? `Converted ${escapeHtml(embedInfo.platform)} Embed` : "Iframe Viewport"}
+                <i class="fa-solid ${tab.useGust ? "fa-shield-halved" : (embedInfo.converted ? "fa-bolt" : "fa-window-maximize")}"></i>
+                ${tab.useGust ? "GUST Proxy Mode" : (embedInfo.converted ? `Converted ${escapeHtml(embedInfo.platform)} Embed` : "Direct / Embed Viewport")}
               </span>
               <span style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:340px;">${escapeHtml(effectiveUrl)}</span>
             </div>
-            <div style="display:flex;align-items:center;gap:8px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="go-btn ${tab.useGust ? "active-mode" : ""}" data-toggle-gust>
+                ${tab.useGust ? "GUST: ON" : "Use GUST Proxy"}
+              </button>
               <button type="button" class="go-btn" data-show-fallback>Frame Help / Fallback</button>
               <a class="go-btn" style="text-decoration:none;" href="${escapeHtml(effectiveUrl)}" target="_blank" rel="noopener noreferrer">Open External <i class="fa-solid fa-up-right-from-square"></i></a>
             </div>
@@ -1977,7 +2081,8 @@
 
           <iframe
             class="web-iframe"
-            src="${escapeHtml(effectiveUrl)}"
+            src="${escapeHtml(frameSrc)}"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-presentation"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
             allowfullscreen
             referrerpolicy="strict-origin-when-cross-origin"
@@ -1985,15 +2090,21 @@
 
           <div class="fallback-panel" data-fallback-panel>
             <div class="fallback-card" data-fallback-card>
-              <h3><i class="fa-solid fa-shield-halved" style="color:var(--accent-coral);"></i> Site Framing or CORS Restriction</h3>
+              <h3><i class="fa-solid fa-shield-halved" style="color:var(--accent-coral);"></i> Site Framing, Proxy, or CORS Notice</h3>
               <p>
-                Many websites (such as standard social feeds, search homepages, or sites sending <code>X-Frame-Options: DENY</code> or restrictive <code>Content-Security-Policy: frame-ancestors</code> headers) block direct embedding inside third-party frames, and browser CORS policies prevent client-side proxy scraping of restricted origins.
+                ${tab.useGust
+                  ? `Loading via GUST (<code>${escapeHtml(state.gustPath)}</code>). If you haven't placed GUST's HTML file at that path yet, or if a target site blocks framing/proxying, use the fallback actions below.`
+                  : `Many websites block direct embedding via <code>X-Frame-Options</code> or <code>Content-Security-Policy: frame-ancestors</code>. Switch to <strong>GUST Proxy</strong>, use the <strong>Social &amp; Video Embed Converter</strong>, or open in a new tab.`
+                }
               </p>
               <div class="fallback-meta">
                 <div><strong>Target URL:</strong> ${escapeHtml(effectiveUrl)}</div>
-                <div style="margin-top:4px;"><strong>Tip:</strong> Use the <strong>Social &amp; Video Embed Converter</strong> for YouTube, TikTok, Instagram, or Vimeo links, or open the page in a separate browser tab.</div>
+                <div style="margin-top:4px;"><strong>Frame Source:</strong> ${escapeHtml(frameSrc)}</div>
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                <button type="button" class="action-btn secondary" style="margin:0;" data-fallback-gust>
+                  ${tab.useGust ? "Switch to Direct Frame" : "Retry via GUST Proxy"}
+                </button>
                 <a class="action-btn" style="text-decoration:none;margin:0;" href="${escapeHtml(effectiveUrl)}" target="_blank" rel="noopener noreferrer">Open in New Tab</a>
                 <button type="button" class="action-btn secondary" style="margin:0;" data-retry-iframe>Retry Frame</button>
                 <button type="button" class="action-btn secondary" style="margin:0;" data-open-converter>Open Embed Converter</button>
@@ -2005,12 +2116,12 @@
 
       const iframe = tab.paneEl.querySelector(".web-iframe");
       const fallbackPanel = tab.paneEl.querySelector("[data-fallback-panel]");
+      const toggleGustBtn = tab.paneEl.querySelector("[data-toggle-gust]");
+      const fallbackGustBtn = tab.paneEl.querySelector("[data-fallback-gust]");
       const showFallbackBtn = tab.paneEl.querySelector("[data-show-fallback]");
       const retryBtn = tab.paneEl.querySelector("[data-retry-iframe]");
       const converterBtn = tab.paneEl.querySelector("[data-open-converter]");
 
-      // If the iframe never fires load within a short window, offer/reveal helpful fallback options
-      // without aggressively hiding frames that do load.
       const loadWatchdog = setTimeout(() => {
         setTabLoading(tab, false);
       }, 2500);
@@ -2018,15 +2129,17 @@
       iframe.addEventListener("load", () => {
         clearTimeout(loadWatchdog);
         setTabLoading(tab, false);
+        if (tab.useGust && iframe.contentWindow) {
+          try {
+            iframe.contentWindow.postMessage({ type: "HELIOS_NAVIGATE", url: effectiveUrl }, "*");
+          } catch (_) {}
+        }
         try {
-          // If same-origin and empty/error-like, keep accessible; cross-origin throws SecurityError normally when loaded.
           const href = iframe.contentWindow.location.href;
-          if (href === "about:blank" && effectiveUrl !== "about:blank") {
+          if (href === "about:blank" && frameSrc !== "about:blank") {
             fallbackPanel.classList.add("visible");
           }
-        } catch (_) {
-          // Cross-origin frame loaded or enforced frame policy
-        }
+        } catch (_) {}
       });
 
       iframe.addEventListener("error", () => {
@@ -2035,6 +2148,15 @@
         fallbackPanel.classList.add("visible");
       });
 
+      const handleGustToggle = () => {
+        tab.useGust = !tab.useGust;
+        renderTabContent(tab, tab.url);
+        showToast(tab.useGust ? "GUST Proxy enabled for tab" : "Switched tab to Direct / Embed");
+      };
+
+      toggleGustBtn.addEventListener("click", handleGustToggle);
+      fallbackGustBtn.addEventListener("click", handleGustToggle);
+
       showFallbackBtn.addEventListener("click", () => {
         fallbackPanel.classList.toggle("visible");
       });
@@ -2042,7 +2164,7 @@
       retryBtn.addEventListener("click", () => {
         fallbackPanel.classList.remove("visible");
         setTabLoading(tab, true);
-        iframe.src = effectiveUrl;
+        iframe.src = frameSrc;
       });
 
       converterBtn.addEventListener("click", () => {
@@ -2083,6 +2205,7 @@
       const tab = getActiveTab();
       const check = convertSocialToEmbed(addressInputEl.value);
       if (check.converted && tab) {
+        tab.useGust = false;
         navigateTab(tab, check.url, true);
         showToast(`Converted to ${check.platform} embed URL`);
       }
@@ -2195,7 +2318,7 @@
       }
     });
 
-    /* AI Assistant Drawer (Local Helper + Optional Endpoint Fallback) */
+    /* AI Assistant Drawer */
     function appendAiMessage(text, isUser) {
       const div = document.createElement("div");
       div.className = `ai-msg ${isUser ? "user" : "bot"}`;
@@ -2206,11 +2329,14 @@
 
     function generateLocalAssistantReply(prompt) {
       const q = prompt.toLowerCase();
+      if (q.includes("gust") || q.includes("proxy")) {
+        return "Save GUST's HTML file as gust.html in the same directory as index.html, then click 'Use GUST Proxy' in any web tab or set Default GUST Mode in helios://settings.";
+      }
       if (q.includes("youtube") || q.includes("tiktok") || q.includes("instagram") || q.includes("embed")) {
         return "Paste any YouTube, TikTok, Instagram, or Vimeo link into the address bar or Social Embed Converter modal to switch to an embeddable player URL.";
       }
       if (q.includes("block") || q.includes("x-frame") || q.includes("cors") || q.includes("refuse")) {
-        return "Websites that send X-Frame-Options or frame-ancestors headers block iframe embedding, and browser CORS rules restrict cross-origin reads. Use the 'Open External' button or the Frame Help fallback panel.";
+        return "Sites sending X-Frame-Options or frame-ancestors block direct iframes. Toggle 'Use GUST Proxy' in the tab bar or use 'Open External'.";
       }
       if (q.includes("cloak") || q.includes("blank") || q.includes("blob")) {
         return "Open helios://settings -> Cloaking to launch the portal in an about:blank or blob: window when popups are permitted.";
@@ -2222,7 +2348,7 @@
       const willOpen = !aiDrawerEl.classList.contains("open");
       aiDrawerEl.classList.toggle("open", willOpen);
       if (willOpen && aiMessagesEl.children.length === 0) {
-        appendAiMessage("Hi! I'm Helios Assistant. Ask me about social embeds, iframe/CORS restrictions, or shortcuts.", false);
+        appendAiMessage("Hi! I'm Helios Assistant. Ask me about GUST proxy setup, social embeds, or shortcuts.", false);
       }
       if (willOpen) aiInputEl.focus();
     });
@@ -2283,6 +2409,7 @@
       const convertedUrl = updateEmbedPreview();
       const tab = getActiveTab();
       if (convertedUrl && tab) {
+        tab.useGust = false;
         embedModalEl.classList.remove("open");
         navigateTab(tab, convertedUrl, true);
       }
@@ -2335,13 +2462,9 @@
       state.sessionId = generateSessionId();
       sessionIdDisplayEl.textContent = `Session ID: ${state.sessionId}`;
 
-      try {
-        const savedTheme = localStorage.getItem("helios_portal_theme");
-        if (savedTheme) applyTheme(savedTheme);
-      } catch (_) {}
-
+      loadPreferences();
       createTab("helios://start", true);
-      logEvent("Helios Browser Portal initialized");
+      logEvent("Helios + GUST Browser Portal initialized");
     });
   </script>
 </body>
